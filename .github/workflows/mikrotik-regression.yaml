@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -20,12 +20,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
+      - name: Install OS dependencies
+        run: sudo apt-get update && sudo apt-get install -y bluez ffmpeg libturbojpeg0 libxml2-utils libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libudev-dev
       - name: Install development dependencies
         run: |
           python -m pip install uv
           uv venv .venv
           source .venv/bin/activate
-          uv pip install -e . -e packages/pytest-homeassistant -r requirements_test.txt -c homeassistant/package_constraints.txt librouteros==4.2.2 --config-settings editable_mode=compat
+          uv pip install -r requirements.txt
+          uv pip install -r requirements_all.txt -r requirements_test.txt
+          uv pip install -e . -e packages/hassfest -e packages/pytest-homeassistant --config-settings editable_mode=compat
           python -m script.translations develop --all
       - name: Lint
         run: |
