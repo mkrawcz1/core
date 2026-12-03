@@ -1,0 +1,39 @@
+name: MikroTik regression tests
+
+on:
+  push:
+    branches:
+      - ci/mikrotik-routerboard-reboot
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Install development dependencies
+        run: |
+          python -m pip install uv
+          uv venv .venv
+          source .venv/bin/activate
+          uv pip install -e . -e packages/pytest-homeassistant -r requirements_test.txt -c homeassistant/package_constraints.txt librouteros==4.2.2 --config-settings editable_mode=compat
+          python -m script.translations develop --all
+      - name: Lint
+        run: |
+          source .venv/bin/activate
+          ruff check homeassistant/components/mikrotik tests/components/mikrotik
+          ruff format --check homeassistant/components/mikrotik tests/components/mikrotik
+      - name: Regression tests
+        if: success() || failure()
+        run: |
+          source .venv/bin/activate
+          python -m pytest tests/components/mikrotik -v --cov=homeassistant.components.mikrotik --cov-report=term-missing
