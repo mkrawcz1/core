@@ -4,12 +4,14 @@ from asyncio import timeout
 from collections.abc import AsyncIterator
 from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from copy import deepcopy
+from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from librouteros.exceptions import ConnectionClosed, LibRouterosError
 import pytest
-from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
@@ -141,13 +143,14 @@ async def test_routerboard_upgrade_failure_does_not_reboot(
 async def test_routerboard_reboot_disconnect_is_not_retried(
     hass: HomeAssistant,
     mock_api: MagicMock,
+    freezer: FrozenDateTimeFactory,
     firmware: str,
     connect_error: OSError | None,
     expected_state: str,
     expectation: AbstractContextManager,
 ) -> None:
     """Test a disconnected reboot is confirmed without sending it twice."""
-    entry = await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
     mock_api.reset_mock()
     mock_api.side_effect = [[], ConnectionClosed()]
 
@@ -162,7 +165,9 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
     @asynccontextmanager
     async def confirm_timeout(seconds: float) -> AsyncIterator[None]:
         assert seconds == 180
-        await entry.runtime_data.async_refresh()
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
         async with timeout(0):
             yield
 
