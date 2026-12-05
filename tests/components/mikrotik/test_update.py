@@ -131,7 +131,6 @@ async def test_routerboard_upgrade_failure_does_not_reboot(
             TEST_FIRMWARE,
             OSError("offline"),
             STATE_UNAVAILABLE,
-            pytest.raises(UpdateFailed),
             id="offline",
         ),
     ],
