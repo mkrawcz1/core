@@ -66,7 +66,8 @@ UPDATES = {
         translation_key="routerboard_update",
         device_class=UpdateDeviceClass.FIRMWARE,
         entity_category=EntityCategory.CONFIG,
-        supported_features=UpdateEntityFeature.INSTALL | UpdateEntityFeature.RELEASE_NOTES,
+        supported_features=UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.RELEASE_NOTES,
         release_notes_messages=(
             UpdateReleaseNotesMessage(
                 translation_domain=DOMAIN,
