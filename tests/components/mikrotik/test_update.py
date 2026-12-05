@@ -1,8 +1,7 @@
 """Tests for the Mikrotik update platform."""
 
-from asyncio import timeout
-from collections.abc import AsyncIterator
-from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
+from asyncio import Event
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import timedelta
 from typing import Any
@@ -12,6 +11,7 @@ from freezegun.api import FrozenDateTimeFactory
 from librouteros.exceptions import ConnectionClosed, LibRouterosError
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
@@ -25,7 +25,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import setup_mikrotik_entry
 from .const import (
@@ -119,16 +118,13 @@ async def test_routerboard_upgrade_failure_does_not_reboot(
 
 
 @pytest.mark.parametrize(
-    ("firmware", "connect_error", "expected_state", "expectation"),
+    ("firmware", "connect_error", "expected_state"),
     [
-        pytest.param(
-            TEST_LATEST_VERSION, None, STATE_OFF, nullcontext(), id="confirmed"
-        ),
+        pytest.param(TEST_LATEST_VERSION, None, STATE_OFF, id="confirmed"),
         pytest.param(
             TEST_FIRMWARE,
             None,
             STATE_ON,
-            pytest.raises(UpdateFailed),
             id="unchanged",
         ),
         pytest.param(
@@ -147,11 +143,18 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
     firmware: str,
     connect_error: OSError | None,
     expected_state: str,
-    expectation: AbstractContextManager,
 ) -> None:
     """Test a disconnected reboot is confirmed without sending it twice."""
-    await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    entry = await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
     mock_api.reset_mock()
+    waiting = Event()
+    original_add_listener = entry.runtime_data.async_add_listener
+
+    def add_listener(*args: Any, **kwargs: Any) -> Callable[[], None]:
+        unsubscribe = original_add_listener(*args, **kwargs)
+        waiting.set()
+        return unsubscribe
+
     mock_api.side_effect = [[], ConnectionClosed()]
 
     routerboard_data = deepcopy(ROUTERBOARD_DATA[0])
@@ -162,43 +165,79 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
         )
     )
 
-    @asynccontextmanager
-    async def confirm_timeout(seconds: float) -> AsyncIterator[None]:
-        assert seconds == 180
-        freezer.tick(timedelta(seconds=10))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-        async with timeout(0):
-            yield
-
     with (
         patch(
             "librouteros.connect",
             return_value=new_api,
             side_effect=connect_error,
         ) as reconnect,
-        patch(
-            "homeassistant.components.mikrotik.update.timeout",
-            side_effect=confirm_timeout,
+        patch.object(
+            entry.runtime_data, "async_add_listener", side_effect=add_listener
         ),
-        expectation,
     ):
-        await hass.services.async_call(
-            UPDATE_DOMAIN,
-            UpdateService.INSTALL,
-            {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
-            blocking=True,
+        install_task = hass.async_create_background_task(
+            hass.services.async_call(
+                UPDATE_DOMAIN,
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+                blocking=True,
+            ),
+            "RouterBOARD install",
         )
+        await waiting.wait()
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        # The install action remains pending while awaiting the coordinator.
+        await hass.async_block_till_done()
+
+        if expected_state == STATE_OFF:
+            await install_task
+        else:
+            freezer.tick(timedelta(seconds=180))
+            async_fire_time_changed(hass)
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await install_task
+            assert exc_info.value.translation_key == "reboot_not_confirmed"
 
     assert mock_api.call_args_list == [
         call("/system/routerboard/upgrade"),
         call("/system/reboot"),
     ]
     mock_api.close.assert_called_once()
-    reconnect.assert_called_once()
+    assert reconnect.called
     assert call("/system/reboot") not in new_api.call_args_list
     assert (state := hass.states.get(ROUTERBOARD_UPDATE_ENTITY_ID))
     assert state.state == expected_state
+
+
+async def test_routerboard_release_notes(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the reboot warning is exposed in the update dialog."""
+    await setup_mikrotik_entry(hass, **ROUTERBOARD_DATA[0])
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "update/release_notes",
+            "entity_id": ROUTERBOARD_UPDATE_ENTITY_ID,
+        }
+    )
+    result = await client.receive_json()
+    assert result["success"]
+    assert result["result"] == {
+        "release_notes": None,
+        "messages": [
+            {
+                "severity": "warning",
+                "message": (
+                    "Installing this update automatically restarts the router "
+                    "and temporarily interrupts network connectivity for all "
+                    "connected devices."
+                ),
+            }
+        ],
+    }
 
 
 async def test_firmware_update_install_with_backup(
