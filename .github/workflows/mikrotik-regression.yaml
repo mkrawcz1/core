@@ -36,6 +36,10 @@ jobs:
           source .venv/bin/activate
           ruff check homeassistant/components/mikrotik tests/components/mikrotik
           ruff format --check homeassistant/components/mikrotik tests/components/mikrotik
+      - name: Pylint tests
+        run: |
+          source .venv/bin/activate
+          pylint tests/components/mikrotik
       - name: Regression tests
         if: success() || failure()
         run: |
