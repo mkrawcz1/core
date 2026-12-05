@@ -962,7 +962,7 @@ async def test_api_commands_and_disconnect_are_serialized(
             loop.call_soon_threadsafe(attempted.set)
             original_lock.acquire()
 
-        def __exit__(self, *args: Any) -> None:
+        def __exit__(self, *args: object) -> None:
             original_lock.release()
 
     def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
