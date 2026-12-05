@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -37,11 +37,13 @@ jobs:
           ruff check homeassistant/components/mikrotik tests/components/mikrotik
           ruff format --check homeassistant/components/mikrotik tests/components/mikrotik
       - name: Pylint tests
+        if: success() || failure()
         run: |
           source .venv/bin/activate
           pylint tests/components/mikrotik
       - name: Regression tests
+        timeout-minutes: 5
         if: success() || failure()
         run: |
           source .venv/bin/activate
-          python -m pytest tests/components/mikrotik -v --cov=homeassistant.components.mikrotik --cov-report=term-missing
+          python -m pytest tests/components/mikrotik -v -o faulthandler_timeout=30 --cov=homeassistant.components.mikrotik --cov-report=term-missing
