@@ -320,9 +320,7 @@ async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
             "homeassistant.components.mikrotik.update.sleep",
             side_effect=wait_before_refresh,
         ),
-        patch.object(
-            entry.runtime_data, "async_refresh", side_effect=blocked_refresh
-        ),
+        patch.object(entry.runtime_data, "async_refresh", side_effect=blocked_refresh),
     ):
         install_task = hass.async_create_background_task(
             hass.services.async_call(
