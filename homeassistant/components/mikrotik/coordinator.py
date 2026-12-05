@@ -343,28 +343,30 @@ class MikrotikData:
     ) -> list[dict[str, Any]]:
         """Retrieve data from Mikrotik API."""
         LOGGER.debug("Running command %s", cmd)
-        with self._api_lock:
-            with mikrotik_config_entry_errors(
+        with (
+            self._api_lock,
+            mikrotik_config_entry_errors(
                 suppress_errors=suppress_errors, during_setup=during_setup
-            ):
-                if self.api is not None:
-                    try:
-                        return list(self.api(cmd, **(params or {})))
-                    except CONNECTION_ERRORS as err:
-                        self.disconnect()
-                        if not retry_on_disconnect:
-                            raise
-                        LOGGER.debug(
-                            "Mikrotik %s - connection dropped (%s), reconnecting",
-                            self._host,
-                            err,
-                        )
-                self.api = get_api(dict(self.config_entry.data))
+            ),
+        ):
+            if self.api is not None:
                 try:
                     return list(self.api(cmd, **(params or {})))
-                except CONNECTION_ERRORS:
+                except CONNECTION_ERRORS as err:
                     self.disconnect()
-                    raise
+                    if not retry_on_disconnect:
+                        raise
+                    LOGGER.debug(
+                        "Mikrotik %s - connection dropped (%s), reconnecting",
+                        self._host,
+                        err,
+                    )
+            self.api = get_api(dict(self.config_entry.data))
+            try:
+                return list(self.api(cmd, **(params or {})))
+            except CONNECTION_ERRORS:
+                self.disconnect()
+                raise
 
     def disconnect(self) -> None:
         """Close the connection to the Mikrotik API.
