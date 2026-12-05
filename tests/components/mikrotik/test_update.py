@@ -351,3 +351,56 @@ async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
         call("/system/routerboard/upgrade"),
         call("/system/reboot"),
     ]
+
+
+async def test_parallel_routerboard_install_is_rejected(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Reject a second installation while the first is awaiting confirmation."""
+    await setup_mikrotik_entry(
+        hass, pref_disable_polling=True, **ROUTERBOARD_DATA[0]
+    )
+    mock_api.reset_mock()
+    mock_api.side_effect = [[], ConnectionClosed()]
+    waiting = Event()
+    release = Event()
+
+    async def confirm_update(target_version: str) -> None:
+        waiting.set()
+        await release.wait()
+
+    with patch(
+        "homeassistant.components.mikrotik.update.MikrotikUpdateEntity."
+        "_async_confirm_routerboard_update",
+        side_effect=confirm_update,
+    ):
+        install_task = hass.async_create_background_task(
+            hass.services.async_call(
+                UPDATE_DOMAIN,
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+                blocking=True,
+            ),
+            "First RouterBOARD install",
+        )
+        try:
+            await wait_for(waiting.wait(), timeout=5)
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await wait_for(
+                    hass.services.async_call(
+                        UPDATE_DOMAIN,
+                        UpdateService.INSTALL,
+                        {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+                        blocking=True,
+                    ),
+                    timeout=5,
+                )
+            assert exc_info.value.translation_key == "update_in_progress"
+        finally:
+            release.set()
+            await wait_for(install_task, timeout=5)
+
+    assert mock_api.call_args_list == [
+        call("/system/routerboard/upgrade"),
+        call("/system/reboot"),
+    ]
