@@ -3,6 +3,7 @@
 from contextlib import suppress
 from datetime import timedelta
 import ssl
+from threading import RLock
 from typing import Any, override
 
 import librouteros
@@ -67,6 +68,7 @@ class MikrotikData:
         self.hass = hass
         self.config_entry = config_entry
         self.api: librouteros.Api | None = api
+        self._api_lock = RLock()
         self._host: str = self.config_entry.data[CONF_HOST]
         self.all_devices: dict[str, dict[str, Any]] = {}
         self.devices: dict[str, Device] = {}
@@ -341,27 +343,28 @@ class MikrotikData:
     ) -> list[dict[str, Any]]:
         """Retrieve data from Mikrotik API."""
         LOGGER.debug("Running command %s", cmd)
-        with mikrotik_config_entry_errors(
-            suppress_errors=suppress_errors, during_setup=during_setup
-        ):
-            if self.api is not None:
+        with self._api_lock:
+            with mikrotik_config_entry_errors(
+                suppress_errors=suppress_errors, during_setup=during_setup
+            ):
+                if self.api is not None:
+                    try:
+                        return list(self.api(cmd, **(params or {})))
+                    except CONNECTION_ERRORS as err:
+                        self.disconnect()
+                        if not retry_on_disconnect:
+                            raise
+                        LOGGER.debug(
+                            "Mikrotik %s - connection dropped (%s), reconnecting",
+                            self._host,
+                            err,
+                        )
+                self.api = get_api(dict(self.config_entry.data))
                 try:
                     return list(self.api(cmd, **(params or {})))
-                except CONNECTION_ERRORS as err:
+                except CONNECTION_ERRORS:
                     self.disconnect()
-                    if not retry_on_disconnect:
-                        raise
-                    LOGGER.debug(
-                        "Mikrotik %s - connection dropped (%s), reconnecting",
-                        self._host,
-                        err,
-                    )
-            self.api = get_api(dict(self.config_entry.data))
-            try:
-                return list(self.api(cmd, **(params or {})))
-            except CONNECTION_ERRORS:
-                self.disconnect()
-                raise
+                    raise
 
     def disconnect(self) -> None:
         """Close the connection to the Mikrotik API.
@@ -370,11 +373,12 @@ class MikrotikData:
         would be read as the reply to the next command, so the connection is
         never reused after one.
         """
-        if self.api is None:
-            return
-        with suppress(*CONNECTION_ERRORS):
-            self.api.close()
-        self.api = None
+        with self._api_lock:
+            if self.api is None:
+                return
+            with suppress(*CONNECTION_ERRORS):
+                self.api.close()
+            self.api = None
 
 
 class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
