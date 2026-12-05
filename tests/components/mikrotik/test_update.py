@@ -15,6 +15,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -22,7 +23,6 @@ from homeassistant.const import (
     Platform,
     TargetKey,
 )
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
