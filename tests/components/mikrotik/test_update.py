@@ -1,6 +1,6 @@
 """Tests for the Mikrotik update platform."""
 
-from asyncio import Event
+from asyncio import Event, wait_for
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import timedelta
@@ -25,6 +25,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import setup_mikrotik_entry
 from .const import (
@@ -183,20 +184,20 @@ async def test_routerboard_reboot_disconnect_is_not_retried(
             ),
             "RouterBOARD install",
         )
-        await waiting.wait()
+        await wait_for(waiting.wait(), timeout=5)
         freezer.tick(timedelta(seconds=10))
         async_fire_time_changed(hass)
-        # The install action remains pending while awaiting the coordinator.
-        await hass.async_block_till_done()
-
         if expected_state == STATE_OFF:
-            await install_task
+            await wait_for(install_task, timeout=5)
         else:
+            # Do not drain all HA tasks while the install is waiting for its timeout.
             freezer.tick(timedelta(seconds=180))
-            async_fire_time_changed(hass)
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=180))
             with pytest.raises(HomeAssistantError) as exc_info:
-                await install_task
+                await wait_for(install_task, timeout=5)
             assert exc_info.value.translation_key == "reboot_not_confirmed"
+
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_api.call_args_list == [
         call("/system/routerboard/upgrade"),
