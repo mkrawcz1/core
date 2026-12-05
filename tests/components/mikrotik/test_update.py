@@ -288,3 +288,68 @@ async def test_no_update_available(
     assert state.attributes["installed_version"] == expected_version
     assert state.attributes["latest_version"] == expected_version
     assert state.state == STATE_OFF
+
+
+async def test_routerboard_confirmation_timeout_keeps_refresh_alive(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Do not cancel an in-flight coordinator refresh at the reboot deadline."""
+    entry = await setup_mikrotik_entry(
+        hass, pref_disable_polling=True, **ROUTERBOARD_DATA[0]
+    )
+    mock_api.reset_mock()
+    mock_api.side_effect = [[], ConnectionClosed()]
+    waiting = Event()
+    refreshing = Event()
+    release = Event()
+    completed = Event()
+
+    async def wait_before_refresh(delay: float) -> None:
+        waiting.set()
+        await sleep(delay)
+
+    async def blocked_refresh() -> None:
+        refreshing.set()
+        await release.wait()
+        completed.set()
+
+    with (
+        patch(
+            "homeassistant.components.mikrotik.update.sleep",
+            side_effect=wait_before_refresh,
+        ),
+        patch.object(
+            entry.runtime_data, "async_refresh", side_effect=blocked_refresh
+        ),
+    ):
+        install_task = hass.async_create_background_task(
+            hass.services.async_call(
+                UPDATE_DOMAIN,
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+                blocking=True,
+            ),
+            "RouterBOARD install",
+        )
+        try:
+            await wait_for(waiting.wait(), timeout=5)
+            freezer.tick(timedelta(seconds=10))
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+            await wait_for(refreshing.wait(), timeout=5)
+            freezer.tick(timedelta(seconds=180))
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=180))
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await wait_for(install_task, timeout=5)
+            assert exc_info.value.translation_key == "reboot_not_confirmed"
+            assert not completed.is_set()
+        finally:
+            release.set()
+        await wait_for(completed.wait(), timeout=5)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_api.call_args_list == [
+        call("/system/routerboard/upgrade"),
+        call("/system/reboot"),
+    ]
