@@ -457,12 +457,20 @@ async def test_parallel_routerboard_install_is_serialized(
     assert call("/system/reboot") not in new_api.call_args_list
 
 
-@pytest.mark.parametrize("unload", [False, True])
+@pytest.mark.parametrize(
+    ("unload", "cancel_count"),
+    [
+        pytest.param(True, 0, id="unload"),
+        pytest.param(False, 1, id="cancel"),
+        pytest.param(False, 2, id="repeated_cancel"),
+    ],
+)
 async def test_routerboard_install_survives_interruption(
     hass: HomeAssistant,
     mock_api: MagicMock,
     freezer: FrozenDateTimeFactory,
     unload: bool,
+    cancel_count: int,
 ) -> None:
     """Finish a staged upgrade before cancellation or entry removal."""
     entry = await setup_mikrotik_entry(
@@ -508,7 +516,10 @@ async def test_routerboard_install_survives_interruption(
                     "Unload MikroTik",
                 )
             else:
-                install.cancel()
+                for _ in range(cancel_count):
+                    install.cancel()
+                    await sleep(0)
+                assert not install.done()
             await sleep(0)
             mock_api.close.assert_not_called()
         finally:
