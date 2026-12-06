@@ -438,7 +438,9 @@ async def test_parallel_routerboard_install_is_serialized(
             await wait_for(second_started.wait(), timeout=5)
             await sleep(0)
             assert not second.done()
-            assert mock_api.call_args_list.count(call("/system/routerboard/upgrade")) == 1
+            assert (
+                mock_api.call_args_list.count(call("/system/routerboard/upgrade")) == 1
+            )
             assert mock_api.call_args_list.count(call("/system/reboot")) == 1
         finally:
             release.set()
