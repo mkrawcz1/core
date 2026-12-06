@@ -487,9 +487,17 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
         try:
             await shield(task)
         except CancelledError:
-            # Keep the platform semaphore until the installation has finished.
-            with suppress(Exception):
-                await shield(task)
+            # Repeated cancellation must not release the platform semaphore
+            # while the device-side installation is still running.
+            while not task.done():
+                try:
+                    await shield(task)
+                except CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not task.cancelled():
+                task.exception()
             raise
         finally:
             self._install_tasks.discard(task)
