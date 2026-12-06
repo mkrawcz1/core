@@ -540,3 +540,44 @@ async def test_routerboard_install_survives_interruption(
             assert state.state == STATE_OFF
     assert mock_api.call_args_list.count(call("/system/routerboard/upgrade")) == 1
     assert mock_api.call_args_list.count(call("/system/reboot")) == 1
+
+
+async def test_cancelled_routerboard_install_failure(
+    hass: HomeAssistant, mock_api: MagicMock
+) -> None:
+    """Drain a cancelled installation even if the upgrade ultimately fails."""
+    await setup_mikrotik_entry(hass, pref_disable_polling=True, **ROUTERBOARD_DATA[0])
+    mock_api.reset_mock()
+    upgrading = Event()
+    release = ThreadEvent()
+
+    def respond(cmd: str, **params: Any) -> list[dict[str, Any]]:
+        if cmd == "/system/routerboard/upgrade":
+            hass.loop.call_soon_threadsafe(upgrading.set)
+            assert release.wait(5)
+            raise LibRouterosError("upgrade failed")
+        return []
+
+    mock_api.side_effect = respond
+    install = hass.async_create_background_task(
+        hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: ROUTERBOARD_UPDATE_ENTITY_ID},
+            blocking=True,
+        ),
+        "RouterBOARD install",
+    )
+    try:
+        await wait_for(upgrading.wait(), timeout=5)
+        install.cancel()
+        await sleep(0)
+        assert not install.done()
+    finally:
+        release.set()
+
+    with pytest.raises(CancelledError):
+        await wait_for(install, timeout=5)
+    assert mock_api.call_args_list == [call("/system/routerboard/upgrade")]
+    assert (state := hass.states.get(ROUTERBOARD_UPDATE_ENTITY_ID))
+    assert state.state == STATE_ON
